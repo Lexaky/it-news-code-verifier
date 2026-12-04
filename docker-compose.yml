@@ -44,7 +44,7 @@ services:
     networks:
       - app_net
     mem_limit: 640m
-    cpus: 0.65
+    cpus: 0.50
     ulimits:
       nofile:
         soft: 262144
@@ -64,7 +64,8 @@ services:
     restart: unless-stopped
     command: >
       redis-server
-      --appendonly yes
+      --appendonly no
+      --save 300 100
       --maxmemory 64mb
       --maxmemory-policy noeviction
     volumes:
@@ -72,6 +73,7 @@ services:
     networks:
       - app_net
     mem_limit: 96m
+    cpus: 0.20
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -109,7 +111,8 @@ services:
       - ./infra/victoriametrics/scrape.yml:/etc/victoriametrics/scrape.yml:ro
     networks:
       - app_net
-    mem_limit: 128m
+    mem_limit: 96m
+    cpus: 0.20
 
   # =========================================================================
   # 3. ANALYTICS / BI LAYER (Grafana)
@@ -126,6 +129,9 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
       GF_INSTALL_PLUGINS: "${GRAFANA_INSTALL_PLUGINS:-}"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/provisioning/dashboards/01_overview_pipeline.json"
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-codefact}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codefact_ch_pass}
@@ -144,7 +150,7 @@ services:
       victoriametrics:
         condition: service_started
     mem_limit: 256m
-    cpus: 0.45
+    cpus: 0.35
 
   # =========================================================================
   # 4. ISOLATED CODE-EXECUTION SANDBOX (NO INTERNET ACCESS!)
@@ -199,6 +205,7 @@ services:
       code-sandbox:
         condition: service_started
     mem_limit: 192m
+    cpus: 0.45
 
   worker:
     build:
@@ -228,7 +235,7 @@ services:
       code-sandbox:
         condition: service_started
     mem_limit: 224m
-    cpus: 0.45
+    cpus: 0.35
 
   data-generator:
     build:
