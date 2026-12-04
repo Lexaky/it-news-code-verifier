@@ -73,12 +73,14 @@ services:
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
-      timeout: 3s
-      retries: 5
+      timeout: 10s
+      retries: 10
+      start_period: 30s
 
   vector:
     image: timberio/vector:0.42.0-alpine
     restart: unless-stopped
+    command: ["-c", "/etc/vector/vector.toml"]
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-codefact}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codefact_ch_pass}
@@ -120,7 +122,7 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
-      GF_INSTALL_PLUGINS: "grafana-clickhouse-datasource"
+      GF_INSTALL_PLUGINS: "${GRAFANA_INSTALL_PLUGINS:-}"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/provisioning/dashboards/01_overview_pipeline.json"
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-codefact}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codefact_ch_pass}
@@ -130,6 +132,7 @@ services:
     volumes:
       - grafana_data:/var/lib/grafana
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/plugins:/var/lib/grafana/plugins
     networks:
       - app_net
     depends_on:
@@ -137,7 +140,7 @@ services:
         condition: service_healthy
       victoriametrics:
         condition: service_started
-    mem_limit: 220m
+    mem_limit: 256m
 
   # =========================================================================
   # 4. ISOLATED CODE-EXECUTION SANDBOX (NO INTERNET ACCESS!)
