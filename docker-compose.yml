@@ -42,7 +42,7 @@ services:
       - ./infra/clickhouse/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
     networks:
       - app_net
-    mem_limit: 420m
+    mem_limit: 640m
     ulimits:
       nofile:
         soft: 262144

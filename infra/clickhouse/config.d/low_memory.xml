@@ -1,8 +1,8 @@
 <clickhouse>
     <!-- Low-memory profile tuned for a 2 vCPU / 2 GB RAM VPS -->
     <listen_host>0.0.0.0</listen_host>
-    <max_server_memory_usage>360000000</max_server_memory_usage>
-    <max_server_memory_usage_to_ram_ratio>0.25</max_server_memory_usage_to_ram_ratio>
+    <max_server_memory_usage>0</max_server_memory_usage>
+    <max_server_memory_usage_to_ram_ratio>0.85</max_server_memory_usage_to_ram_ratio>
     <mark_cache_size>33554432</mark_cache_size>
     <uncompressed_cache_size>16777216</uncompressed_cache_size>
     <max_concurrent_queries>24</max_concurrent_queries>
@@ -17,6 +17,8 @@
     <opentelemetry_span_log remove="1"/>
     <text_log remove="1"/>
     <query_views_log remove="1"/>
+    <error_log remove="1"/>
+    <query_log remove="1"/>
 
     <logger>
         <level>warning</level>
