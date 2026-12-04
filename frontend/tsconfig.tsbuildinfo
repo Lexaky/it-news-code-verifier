@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/components/adminview.tsx","./src/components/analyticsview.tsx","./src/components/articledetailview.tsx","./src/components/codeproofpanel.tsx","./src/components/feedview.tsx","./src/components/verdictbadge.tsx"],"version":"5.9.3"}
