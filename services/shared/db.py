@@ -73,6 +73,25 @@ def get_auto_approve_policy(session: Session) -> dict[str, Any]:
     return merged
 
 
+def get_ingest_since(session: Session) -> datetime:
+    """UTC timestamp cutoff: posts published before this moment are ignored (only new posts)."""
+    stored = get_setting(session, "ingest_cutoff", None)
+    if isinstance(stored, dict) and stored.get("since"):
+        try:
+            return datetime.fromisoformat(str(stored["since"]).replace("Z", "+00:00")).astimezone(timezone.utc)
+        except ValueError:
+            pass
+    now = datetime.now(timezone.utc)
+    set_setting(session, "ingest_cutoff", {"since": now.isoformat()})
+    return now
+
+
+def reset_ingest_since_now(session: Session) -> datetime:
+    now = datetime.now(timezone.utc)
+    set_setting(session, "ingest_cutoff", {"since": now.isoformat()})
+    return now
+
+
 def get_deepseek_config(session: Session) -> dict[str, Any]:
     stored = get_setting(session, "deepseek_config", {}) or {}
     api_key = (stored.get("api_key") or _settings.deepseek_api_key or "").strip()

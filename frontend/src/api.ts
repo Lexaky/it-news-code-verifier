@@ -95,6 +95,7 @@ export interface SummaryStats {
 }
 
 export interface AdminSettings {
+  ingest_since?: string;
   policy: {
     enabled: boolean;
     max_freshness_hours: number;
@@ -269,6 +270,12 @@ export const api = {
   adminGetSettings: () => request<AdminSettings>("/api/admin/settings", {}, true),
   adminUpdatePolicy: (policy: AdminSettings["policy"]) =>
     request("/api/admin/settings/policy", { method: "PUT", body: JSON.stringify(policy) }, true),
+  adminResetCutoff: () =>
+    request<{ status: string; ingest_since: string; skipped_backlog: number }>(
+      "/api/admin/settings/reset-cutoff",
+      { method: "POST" },
+      true
+    ),
   adminUpdateDeepSeek: (payload: Record<string, unknown>) =>
     request("/api/admin/settings/deepseek", { method: "PUT", body: JSON.stringify(payload) }, true),
   adminControlGenerator: (payload: Record<string, unknown>) =>

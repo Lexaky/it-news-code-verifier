@@ -25,7 +25,9 @@ from shared.db import (
     get_auto_approve_policy,
     get_deepseek_config,
     get_deepseek_spend,
+    get_ingest_since,
     init_db,
+    reset_ingest_since_now,
     set_setting,
 )
 from shared.models import AdminAuditLog, Article, RawPost, TelegramChannel, VerificationRun
@@ -799,8 +801,10 @@ def admin_get_settings(_admin: dict[str, Any] = Depends(verify_admin)) -> dict[s
         policy = get_auto_approve_policy(session)
         ds = get_deepseek_config(session)
         spend = get_deepseek_spend(session)
+        ingest_since = get_ingest_since(session)
     return {
         "policy": policy,
+        "ingest_since": ingest_since.isoformat(),
         "deepseek": {
             "has_api_key": bool(ds["api_key"]),
             "api_key_masked": _mask_key(ds["api_key"]),
@@ -813,6 +817,27 @@ def admin_get_settings(_admin: dict[str, Any] = Depends(verify_admin)) -> dict[s
         },
         "generator": get_generator_config(),
     }
+
+
+@app.post("/api/admin/settings/reset-cutoff")
+def admin_reset_ingest_cutoff(admin: dict[str, Any] = Depends(verify_admin)) -> dict[str, Any]:
+    with db_session() as session:
+        new_since = reset_ingest_since_now(session)
+        stale = session.scalars(
+            select(RawPost).where(RawPost.processed.is_(False), RawPost.is_synthetic.is_(False))
+        ).all()
+        for rp in stale:
+            rp.processed = True
+            rp.skip_reason = "skipped_by_cutoff_reset"
+        _audit(
+            session,
+            admin["sub"],
+            "reset_ingest_cutoff",
+            "settings",
+            "ingest_cutoff",
+            {"since": new_since.isoformat(), "skipped_backlog": len(stale)},
+        )
+    return {"status": "updated", "ingest_since": new_since.isoformat(), "skipped_backlog": len(stale)}
 
 
 @app.put("/api/admin/settings/policy")

@@ -7,7 +7,7 @@ from prometheus_client import start_http_server
 from sqlalchemy import select
 
 from shared.config import get_settings
-from shared.db import db_session, get_auto_approve_policy, init_db
+from shared.db import db_session, get_auto_approve_policy, get_ingest_since, init_db
 from shared.models import Article, RawPost, TelegramChannel
 from shared.streams import (
     STREAM_COMMANDS,
@@ -46,6 +46,13 @@ CONSUMER_ID = "worker-1"
 _scrape_lock = threading.Lock()
 
 
+def _extract_tg_post_num(external_post_id: str | None) -> int:
+    if not external_post_id or "/" not in external_post_id:
+        return 0
+    tail = external_post_id.rsplit("/", 1)[-1]
+    return int(tail) if tail.isdigit() else 0
+
+
 def run_scrape_and_verify_cycle(only_channel: str | None = None) -> None:
     if not _scrape_lock.acquire(blocking=False):
         logger.info("Scrape cycle already running, skipping concurrent trigger")
@@ -54,20 +61,35 @@ def run_scrape_and_verify_cycle(only_channel: str | None = None) -> None:
         with db_session() as session:
             policy = get_auto_approve_policy(session)
             max_per_cycle = int(policy.get("max_real_articles_per_cycle", 4))
+            ingest_since = get_ingest_since(session)
             stmt = select(TelegramChannel).where(TelegramChannel.enabled.is_(True))
             if only_channel:
                 stmt = stmt.where(TelegramChannel.username == only_channel.lower())
             channels = session.scalars(stmt.order_by(TelegramChannel.id)).all()
-            ch_list = [(c.id, c.username) for c in channels]
+            ch_list = [(c.id, c.username, c.last_post_id, c.created_at) for c in channels]
+
+            # Automatically mark any historical backlog older than ingest_since as skipped
+            stale_backlog = session.scalars(
+                select(RawPost).where(
+                    RawPost.processed.is_(False),
+                    RawPost.is_synthetic.is_(False),
+                    RawPost.published_at < ingest_since,
+                )
+            ).all()
+            for old_rp in stale_backlog:
+                old_rp.processed = True
+                old_rp.skip_reason = "older_than_ingest_since"
+            if stale_backlog:
+                logger.info("Skipped %d historical RawPosts older than cutoff %s", len(stale_backlog), ingest_since.isoformat())
 
         if not ch_list:
             logger.info("No enabled Telegram channels to scrape")
             return
 
         new_post_ids: list[int] = []
-        for ch_id, uname in ch_list:
+        for ch_id, uname, prev_last_post_id, ch_created_at in ch_list:
             try:
-                scraped = scrape_public_channel(uname, limit=10)
+                scraped = scrape_public_channel(uname, limit=12)
             except Exception as exc:
                 logger.warning("Failed to scrape @%s: %s", uname, exc)
                 publish_stream(
@@ -85,10 +107,33 @@ def run_scrape_and_verify_cycle(only_channel: str | None = None) -> None:
                 )
                 continue
 
+            last_seen_num = _extract_tg_post_num(prev_last_post_id)
+            channel_cutoff = ingest_since
+            if ch_created_at is not None:
+                ch_dt = ch_created_at.astimezone(timezone.utc) if ch_created_at.tzinfo else ch_created_at.replace(tzinfo=timezone.utc)
+                if ch_dt > channel_cutoff:
+                    channel_cutoff = ch_dt
+
             with db_session() as session:
                 ch = session.get(TelegramChannel, ch_id)
                 added_here = 0
+                skipped_old = 0
+                max_post_num = last_seen_num
+                max_post_id = prev_last_post_id
+
                 for post in scraped:
+                    p_num = _extract_tg_post_num(post.external_post_id)
+                    if p_num > max_post_num:
+                        max_post_num = p_num
+                        max_post_id = post.external_post_id
+
+                    # Strict watermark + cutoff: never parse historical posts published before cutoff or last_post_id
+                    if last_seen_num > 0 and p_num > 0 and p_num <= last_seen_num:
+                        continue
+                    if post.published_at < channel_cutoff:
+                        skipped_old += 1
+                        continue
+
                     exists = session.scalar(
                         select(RawPost.id).where(RawPost.external_post_id == post.external_post_id)
                     )
@@ -148,15 +193,22 @@ def run_scrape_and_verify_cycle(only_channel: str | None = None) -> None:
 
                 if ch:
                     ch.last_scraped_at = datetime.now(timezone.utc)
-                    if scraped:
-                        ch.last_post_id = scraped[-1].external_post_id
+                    if max_post_id:
+                        ch.last_post_id = max_post_id
                     ch.posts_count = (ch.posts_count or 0) + added_here
+                if skipped_old:
+                    logger.info("@%s: skipped %d old posts before %s (watermark=%s)", uname, skipped_old, channel_cutoff.isoformat(), max_post_id)
 
-        # Process up to max_per_cycle freshest unprocessed posts (spread across channels)
+        # Process up to max_per_cycle freshest unprocessed posts published >= ingest_since
         with db_session() as session:
+            ingest_since = get_ingest_since(session)
             unprocessed = session.scalars(
                 select(RawPost)
-                .where(RawPost.processed.is_(False), RawPost.is_synthetic.is_(False))
+                .where(
+                    RawPost.processed.is_(False),
+                    RawPost.is_synthetic.is_(False),
+                    RawPost.published_at >= ingest_since,
+                )
                 .order_by(RawPost.published_at.desc())
                 .limit(max_per_cycle * 3)
             ).all()

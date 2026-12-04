@@ -735,6 +735,25 @@ export function AdminView({ onDataChanged }: Props) {
                 </label>
               ))}
 
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-slate-300 font-medium">Отсечка «только новые посты» (watermark)</div>
+                  <div className="text-[11px] text-slate-400 font-mono">
+                    С {settings.ingest_since ? new Date(settings.ingest_since).toLocaleString("ru-RU") : "текущего момента"}
+                  </div>
+                </div>
+                <button
+                  onClick={async () => {
+                    const res = await api.adminResetCutoff();
+                    flash("ok", `Отсечка обновлена на сейчас (пропущено старых в очереди: ${res.skipped_backlog})`);
+                    await loadAll();
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+                >
+                  Отсечь старые на сейчас
+                </button>
+              </div>
+
               <button
                 onClick={async () => {
                   await api.adminUpdatePolicy(settings.policy);
