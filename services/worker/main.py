@@ -27,6 +27,7 @@ from shared.telemetry import (
     emit_pipeline_events,
     emit_reader_events,
     emit_service_log,
+    ensure_clickhouse_schema,
 )
 from worker.agents import find_related_posts, run_verification_pipeline
 from worker.tg_scraper import is_likely_ad_or_noise, scrape_public_channel
@@ -339,6 +340,7 @@ def scheduler_loop() -> None:
 
 def main() -> None:
     init_db()
+    ensure_clickhouse_schema()
     start_http_server(9101)
     logger.info("Worker Prometheus metrics listening on :9101")
     emit_service_log("worker", "INFO", "CodeFact Worker started (collector + commands + tg_scraper)")

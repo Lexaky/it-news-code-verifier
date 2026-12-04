@@ -1,11 +1,13 @@
 <clickhouse>
-    <!-- Low-memory profile tuned for a 2 vCPU / 2 GB RAM VPS -->
+    <!-- Low-memory & low-CPU profile tuned for a 2 vCPU / 2 GB RAM VM -->
     <listen_host>0.0.0.0</listen_host>
     <max_server_memory_usage>0</max_server_memory_usage>
     <max_server_memory_usage_to_ram_ratio>0.85</max_server_memory_usage_to_ram_ratio>
     <mark_cache_size>33554432</mark_cache_size>
     <uncompressed_cache_size>16777216</uncompressed_cache_size>
-    <max_concurrent_queries>24</max_concurrent_queries>
+    <max_concurrent_queries>12</max_concurrent_queries>
+    <concurrent_threads_soft_limit_num>2</concurrent_threads_soft_limit_num>
+    <background_schedule_pool_size>2</background_schedule_pool_size>
 
     <!-- Disable heavy internal system log tables to save RAM and disk I/O -->
     <asynchronous_metric_log remove="1"/>

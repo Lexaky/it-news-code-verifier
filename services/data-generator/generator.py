@@ -21,6 +21,7 @@ from shared.telemetry import (
     emit_pipeline_events,
     emit_reader_events,
     emit_service_log,
+    ensure_clickhouse_schema,
     fmt_ch_dt64,
     fmt_ch_hour,
     query_clickhouse_json,
@@ -339,6 +340,7 @@ def synthesize_pipeline_journey(
 
 def backfill_history_if_empty() -> None:
     """Seeds 4 hours of realistic historical patterns so Grafana dashboards work immediately on boot."""
+    ensure_clickhouse_schema()
     try:
         rows = query_clickhouse_json("SELECT count() AS cnt FROM codefact_analytics.pipeline_events")
         existing = int(rows[0]["cnt"]) if rows else 0
@@ -377,9 +379,11 @@ def backfill_history_if_empty() -> None:
         if len(pipe_batch) >= 250:
             emit_pipeline_events(pipe_batch)
             pipe_batch.clear()
+            time.sleep(0.2)
         if len(reader_batch) >= 250:
             emit_reader_events(reader_batch)
             reader_batch.clear()
+            time.sleep(0.2)
 
     if pipe_batch:
         emit_pipeline_events(pipe_batch)
