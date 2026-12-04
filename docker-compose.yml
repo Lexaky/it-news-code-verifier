@@ -230,11 +230,14 @@ services:
     environment:
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
+      CLICKHOUSE_HOST: clickhouse
       VECTOR_URL: http://vector:8686
     networks:
       - app_net
     depends_on:
       redis:
+        condition: service_healthy
+      clickhouse:
         condition: service_healthy
       vector:
         condition: service_started
