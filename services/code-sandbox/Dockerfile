@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir fastapi==0.115.6 uvicorn==0.34.0 numpy==2.2.1
+RUN pip install --no-cache-dir fastapi==0.115.6 uvicorn==0.34.0
 
 COPY app.py /app/app.py
 
