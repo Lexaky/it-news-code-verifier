@@ -1,0 +1,163 @@
+[api]
+enabled = true
+address = "0.0.0.0:8687"
+
+# Single HTTP ingestion endpoint with path routing for pipeline, reader, and log events
+[sources.http_ingest]
+type = "http_server"
+address = "0.0.0.0:8686"
+path = "/events"
+strict_path = false
+path_key = "http_path"
+decoding.codec = "json"
+
+[sources.vector_metrics]
+type = "internal_metrics"
+scrape_interval_secs = 15
+
+[transforms.route_events]
+type = "route"
+inputs = ["http_ingest"]
+route.pipeline = 'starts_with(string!(.http_path), "/events/pipeline")'
+route.reader = 'starts_with(string!(.http_path), "/events/reader")'
+route.logs = 'starts_with(string!(.http_path), "/events/logs")'
+
+# Validation, filtering & enrichment via VRL
+[transforms.enrich_pipeline]
+type = "remap"
+inputs = ["route_events.pipeline"]
+source = '''
+del(.http_path)
+del(.headers)
+
+if !exists(.event_id) { .event_id = uuid_v4() }
+if !exists(.event_time) { .event_time = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f") }
+.ingested_at = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f")
+
+.stage = string(.stage) ?? "unknown"
+.source_type = string(.source_type) ?? "synthetic"
+.is_synthetic = to_int(.is_synthetic) ?? 1
+.scenario = string(.scenario) ?? "normal"
+.channel = string(.channel) ?? "unknown"
+.topic = string(.topic) ?? "general"
+.verdict = string(.verdict) ?? "PENDING"
+.status = string(.status) ?? "PENDING"
+.is_code_verifiable = to_int(.is_code_verifiable) ?? 0
+.code_exit_code = to_int(.code_exit_code) ?? 0
+.code_exec_ms = to_int(.code_exec_ms) ?? 0
+.latency_ms = to_int(.latency_ms) ?? 0
+.factuality_score = to_float(.factuality_score) ?? 0.0
+.is_rumor = to_int(.is_rumor) ?? 0
+.freshness_hours = to_float(.freshness_hours) ?? 0.0
+.llm_tokens = to_int(.llm_tokens) ?? 0
+.llm_cost_usd = to_float(.llm_cost_usd) ?? 0.0
+.article_id = to_int(.article_id) ?? 0
+.cohort_bucket = string(.cohort_bucket) ?? "default"
+.error_type = string(.error_type) ?? ""
+
+lat = .latency_ms
+if lat < 100 {
+    .latency_bucket = "<100ms"
+} else if lat < 500 {
+    .latency_bucket = "100-500ms"
+} else if lat < 2000 {
+    .latency_bucket = "500ms-2s"
+} else if lat < 10000 {
+    .latency_bucket = "2s-10s"
+} else {
+    .latency_bucket = ">10s"
+}
+'''
+
+[transforms.filter_valid_pipeline]
+type = "filter"
+inputs = ["enrich_pipeline"]
+condition = '.stage != "unknown" && .channel != ""'
+
+[transforms.enrich_reader]
+type = "remap"
+inputs = ["route_events.reader"]
+source = '''
+del(.http_path)
+del(.headers)
+if !exists(.event_id) { .event_id = uuid_v4() }
+if !exists(.event_time) { .event_time = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f") }
+.article_id = to_int(.article_id) ?? 0
+.channel = string(.channel) ?? "unknown"
+.topic = string(.topic) ?? "general"
+.verdict = string(.verdict) ?? "NEWS_ONLY"
+.action = string(.action) ?? "view"
+.is_synthetic = to_int(.is_synthetic) ?? 1
+.cohort_hour = string(.cohort_hour) ?? format_timestamp!(now(), format: "%Y-%m-%d %H:00:00")
+.dwell_seconds = to_int(.dwell_seconds) ?? 0
+'''
+
+[transforms.enrich_logs]
+type = "remap"
+inputs = ["route_events.logs"]
+source = '''
+del(.http_path)
+del(.headers)
+if !exists(.timestamp) { .timestamp = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f") }
+.service = string(.service) ?? "unknown"
+.level = upcase(string(.level) ?? "INFO")
+.message = string(.message) ?? ""
+.metadata = string(.metadata) ?? "{}"
+'''
+
+# Buffered, retrying ClickHouse sinks
+[sinks.ch_pipeline]
+type = "clickhouse"
+inputs = ["filter_valid_pipeline"]
+endpoint = "http://clickhouse:8123"
+database = "codefact_analytics"
+table = "pipeline_events"
+format = "json_each_row"
+skip_unknown_fields = true
+auth.strategy = "basic"
+auth.user = "${CLICKHOUSE_USER}"
+auth.password = "${CLICKHOUSE_PASSWORD}"
+batch.max_events = 200
+batch.timeout_secs = 2
+buffer.type = "memory"
+buffer.max_events = 5000
+request.retry_attempts = 5
+
+[sinks.ch_reader]
+type = "clickhouse"
+inputs = ["enrich_reader"]
+endpoint = "http://clickhouse:8123"
+database = "codefact_analytics"
+table = "reader_events"
+format = "json_each_row"
+skip_unknown_fields = true
+auth.strategy = "basic"
+auth.user = "${CLICKHOUSE_USER}"
+auth.password = "${CLICKHOUSE_PASSWORD}"
+batch.max_events = 200
+batch.timeout_secs = 2
+buffer.type = "memory"
+buffer.max_events = 5000
+request.retry_attempts = 5
+
+[sinks.ch_logs]
+type = "clickhouse"
+inputs = ["enrich_logs"]
+endpoint = "http://clickhouse:8123"
+database = "codefact_analytics"
+table = "service_logs"
+format = "json_each_row"
+skip_unknown_fields = true
+auth.strategy = "basic"
+auth.user = "${CLICKHOUSE_USER}"
+auth.password = "${CLICKHOUSE_PASSWORD}"
+batch.max_events = 100
+batch.timeout_secs = 3
+buffer.type = "memory"
+buffer.max_events = 2000
+request.retry_attempts = 5
+
+[sinks.prometheus_exporter]
+type = "prometheus_exporter"
+inputs = ["vector_metrics"]
+address = "0.0.0.0:9598"

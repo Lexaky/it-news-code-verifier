@@ -1,0 +1,179 @@
+{
+  "id": null,
+  "uid": "codefact-analytics",
+  "title": "02. CodeFact Analytics: Distributions, Cohorts & Anomaly Detection",
+  "tags": ["codefact", "cohorts", "anomalies", "histograms", "clickhouse"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "source_mode",
+        "label": "Traffic Source",
+        "type": "custom",
+        "query": "All : -1,Real Telegram Only : 0,Synthetic Load Only : 1",
+        "current": { "selected": true, "text": "All", "value": "-1" },
+        "options": [
+          { "selected": true, "text": "All", "value": "-1" },
+          { "selected": false, "text": "Real Telegram Only", "value": "0" },
+          { "selected": false, "text": "Synthetic Load Only", "value": "1" }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Current Volume Anomaly Z-Score (Last 5m vs 60m Baseline)",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH per_min AS (SELECT toStartOfMinute(event_time) AS m, count() AS cnt FROM codefact_analytics.pipeline_events WHERE event_time >= now() - INTERVAL 60 MINUTE AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY m), stats AS (SELECT avg(cnt) AS mu, stddevPop(cnt) AS sigma FROM per_min), latest AS (SELECT avg(cnt) AS cur FROM per_min WHERE m >= now() - INTERVAL 5 MINUTE) SELECT round((latest.cur - stats.mu) / greatest(stats.sigma, 1.0), 2) AS z_score FROM latest CROSS JOIN stats"
+        }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1.8 }, { "color": "red", "value": 2.5 }] } } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Rumor Burst Share (Last 15m %)",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(is_rumor = 1) / greatest(count(), 1), 1) AS rumor_pct FROM codefact_analytics.pipeline_events WHERE event_time >= now() - INTERVAL 15 MINUTE AND stage = 'fact_checked' AND ($source_mode = -1 OR is_synthetic = $source_mode)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 20 }, { "color": "red", "value": 35 }] } } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Sandbox Failure / Timeout Share (Last 15m %)",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(code_exit_code != 0) / greatest(count(), 1), 1) AS sandbox_err_pct FROM codefact_analytics.pipeline_events WHERE event_time >= now() - INTERVAL 15 MINUTE AND stage = 'code_tested' AND ($source_mode = -1 OR is_synthetic = $source_mode)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 15 }, { "color": "red", "value": 30 }] } } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Anomaly Detection: Event Rate vs Rolling Upper Bound (Mean + 2*StdDev)",
+      "gridPos": { "x": 0, "y": 4, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "WITH per_min AS (SELECT toStartOfMinute(event_time) AS time, count() AS events, countIf(stage = 'error') AS errors FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY time ORDER BY time), bounds AS (SELECT avg(events) + 2.0 * stddevPop(events) AS upper_bound FROM per_min) SELECT per_min.time AS time, per_min.events AS events_per_min, per_min.errors AS errors_per_min, round(bounds.upper_bound, 1) AS anomaly_threshold FROM per_min CROSS JOIN bounds ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "barchart",
+      "title": "Histogram: Factuality Score Distribution (0.0 to 1.0)",
+      "gridPos": { "x": 0, "y": 12, "w": 8, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT concat(toString(floor(factuality_score * 10) / 10), '-', toString((floor(factuality_score * 10) + 1) / 10)) AS score_bucket, count() AS articles FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND stage = 'fact_checked' AND factuality_score > 0 AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY score_bucket ORDER BY score_bucket ASC"
+        }
+      ],
+      "options": { "showValue": "always", "legend": { "displayMode": "hidden" } }
+    },
+    {
+      "id": 6,
+      "type": "barchart",
+      "title": "Histogram: Latency Buckets (Vector VRL Enriched)",
+      "gridPos": { "x": 8, "y": 12, "w": 8, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT latency_bucket, count() AS events FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND latency_ms > 0 AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY latency_bucket ORDER BY multiIf(latency_bucket='<100ms',1, latency_bucket='100-500ms',2, latency_bucket='500ms-2s',3, latency_bucket='2s-10s',4, 5)"
+        }
+      ],
+      "options": { "showValue": "always", "legend": { "displayMode": "hidden" } }
+    },
+    {
+      "id": 7,
+      "type": "piechart",
+      "title": "Distribution: Published Verdicts Share",
+      "gridPos": { "x": 16, "y": 12, "w": 8, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT verdict, count() AS total FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND stage = 'published' AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY verdict"
+        }
+      ],
+      "options": { "pieType": "donut", "displayLabels": ["name", "percent"] }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Cohort Analysis: Publication Hour Cohorts -> Reader Engagement by Hours Since Publish",
+      "gridPos": { "x": 0, "y": 20, "w": 13, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT formatDateTime(cohort_hour, '%m-%d %H:00') AS publish_cohort, countIf(dateDiff('hour', cohort_hour, event_time) = 0) AS h0_events, countIf(dateDiff('hour', cohort_hour, event_time) = 1) AS h1_events, countIf(dateDiff('hour', cohort_hour, event_time) = 2) AS h2_events, countIf(dateDiff('hour', cohort_hour, event_time) >= 3) AS h3plus_events, round(avg(dwell_seconds), 1) AS avg_dwell_sec FROM codefact_analytics.reader_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY publish_cohort ORDER BY publish_cohort DESC LIMIT 12"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Cohort Analysis: Verdict Cohorts (VERIFIED vs REFUTED vs NEWS_ONLY Reader Behavior)",
+      "gridPos": { "x": 13, "y": 20, "w": 11, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT verdict AS cohort_verdict, countIf(action='view') AS views, countIf(action='code_expand') AS code_expands, countIf(action='source_click') AS source_clicks, round(100.0 * countIf(action='code_expand') / greatest(countIf(action='view'), 1), 1) AS code_ctr_pct, round(avg(dwell_seconds), 1) AS avg_dwell_sec FROM codefact_analytics.reader_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY verdict ORDER BY views DESC"
+        }
+      ]
+    }
+  ]
+}

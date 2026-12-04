@@ -1,0 +1,229 @@
+{
+  "id": null,
+  "uid": "codefact-overview",
+  "title": "01. CodeFact Pipeline: Time Series, Top-N & Conversion Funnel",
+  "tags": ["codefact", "bigdata", "pipeline", "clickhouse", "victoriametrics"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "source_mode",
+        "label": "Traffic Source",
+        "type": "custom",
+        "query": "All : -1,Real Telegram Only : 0,Synthetic Load Only : 1",
+        "current": { "selected": true, "text": "All", "value": "-1" },
+        "options": [
+          { "selected": true, "text": "All", "value": "-1" },
+          { "selected": false, "text": "Real Telegram Only", "value": "0" },
+          { "selected": false, "text": "Synthetic Load Only", "value": "1" }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total Pipeline Events",
+      "gridPos": { "x": 0, "y": 0, "w": 5, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT count() AS events FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Published Articles",
+      "gridPos": { "x": 5, "y": 0, "w": 5, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT count() AS published FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND stage = 'published' AND ($source_mode = -1 OR is_synthetic = $source_mode)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Code Verified Share (%)",
+      "gridPos": { "x": 10, "y": 0, "w": 5, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(verdict = 'VERIFIED') / greatest(countIf(verdict IN ('VERIFIED','REFUTED')), 1), 1) AS verified_pct FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND stage = 'code_tested' AND ($source_mode = -1 OR is_synthetic = $source_mode)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }, { "color": "green", "value": 55 }] } } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "DeepSeek Spend (USD)",
+      "gridPos": { "x": 15, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(sum(llm_cost_usd), 4) AS cost_usd FROM codefact_analytics.pipeline_events WHERE is_synthetic = 0"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4, "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 3 }, { "color": "red", "value": 7 }] } } }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Pipeline Error Rate (%)",
+      "gridPos": { "x": 19, "y": 0, "w": 5, "h": 4 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(stage = 'error') / greatest(count(), 1), 2) AS error_pct FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 5 }, { "color": "red", "value": 15 }] } } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Time Series: Pipeline Events per Minute by Stage",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfMinute(event_time) AS time, stage, count() AS events FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY time, stage ORDER BY time"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "mean", "max"] } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Time Series: Published Verdicts (VERIFIED / REFUTED / NEWS_ONLY)",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfFiveMinutes(event_time) AS time, verdict, count() AS articles FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND stage = 'published' AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY time, verdict ORDER BY time"
+        }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" } } } }
+    },
+    {
+      "id": 8,
+      "type": "barchart",
+      "title": "Conversion Funnel: Raw Ingest -> Deduplicated -> Fact-Checked -> Code-Tested -> Published",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT multiIf(stage='ingested','1. Raw Ingested', stage='deduplicated','2. Deduplicated', stage='fact_checked','3. Fact-Checked', stage='code_tested','4. Code-Tested', stage='published','5. Published', stage) AS funnel_step, count() AS total_events FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND stage IN ('ingested','deduplicated','fact_checked','code_tested','published') AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY funnel_step ORDER BY funnel_step ASC"
+        }
+      ],
+      "options": { "orientation": "horizontal", "showValue": "always", "legend": { "displayMode": "hidden" } }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Top-10 Telegram Channels by Volume, Factuality & Approval Rate",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT channel, countIf(stage='ingested') AS ingested, countIf(stage='published') AS published, countIf(stage='published' AND verdict='VERIFIED') AS verified, countIf(stage='published' AND verdict='REFUTED') AS refuted, round(avgIf(factuality_score, factuality_score > 0), 2) AS avg_factuality, round(100.0 * countIf(stage='published') / greatest(countIf(stage='ingested'), 1), 1) AS conversion_pct FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY channel ORDER BY ingested DESC LIMIT 10"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "barchart",
+      "title": "Top-10 IT Topics by Volume & Code-Verifiable Share",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT topic, countIf(stage='published') AS published, countIf(stage='code_tested') AS code_tested FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND topic != '' AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY topic ORDER BY published DESC LIMIT 10"
+        }
+      ],
+      "options": { "orientation": "horizontal", "showValue": "auto" }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Pipeline Latency Percentiles (p50 / p95 ms) Over Time",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfFiveMinutes(event_time) AS time, quantile(0.5)(latency_ms) AS p50_ms, quantile(0.95)(latency_ms) AS p95_ms FROM codefact_analytics.pipeline_events WHERE $__timeFilter(event_time) AND latency_ms > 0 AND ($source_mode = -1 OR is_synthetic = $source_mode) GROUP BY time ORDER BY time"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "VictoriaMetrics: Live Service Event Rate (PromQL)",
+      "gridPos": { "x": 0, "y": 28, "w": 24, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (stage) (rate(codefact_pipeline_events_total[1m]))",
+          "legendFormat": "{{stage}}"
+        }
+      ]
+    }
+  ]
+}

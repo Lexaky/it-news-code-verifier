@@ -1,0 +1,255 @@
+services:
+  # =========================================================================
+  # 1. STORAGE LAYER (OLTP: PostgreSQL + OLAP: ClickHouse)
+  # =========================================================================
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-codefact}
+      POSTGRES_USER: ${POSTGRES_USER:-codefact}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-codefact_pg_pass}
+    command: >
+      postgres
+      -c shared_buffers=64MB
+      -c effective_cache_size=128MB
+      -c work_mem=4MB
+      -c max_connections=40
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - app_net
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-codefact} -d ${POSTGRES_DB:-codefact}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-codefact_analytics}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-codefact}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codefact_ch_pass}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - ch_data:/var/lib/clickhouse
+      - ./infra/clickhouse/config.d/low_memory.xml:/etc/clickhouse-server/config.d/low_memory.xml:ro
+      - ./infra/clickhouse/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - app_net
+    mem_limit: 420m
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  # =========================================================================
+  # 2. MESSAGE QUEUE & COLLECTOR LAYER (Redis Streams + Vector + VictoriaMetrics)
+  # =========================================================================
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 64mb
+      --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+    networks:
+      - app_net
+    mem_limit: 96m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  vector:
+    image: timberio/vector:0.42.0-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-codefact}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codefact_ch_pass}
+    volumes:
+      - ./infra/vector/vector.toml:/etc/vector/vector.toml:ro
+    networks:
+      - app_net
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    mem_limit: 96m
+
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.106.1
+    restart: unless-stopped
+    command:
+      - "-storageDataPath=/storage"
+      - "-retentionPeriod=30d"
+      - "-promscrape.config=/etc/victoriametrics/scrape.yml"
+      - "-memory.allowedBytes=96MB"
+    volumes:
+      - vm_data:/storage
+      - ./infra/victoriametrics/scrape.yml:/etc/victoriametrics/scrape.yml:ro
+    networks:
+      - app_net
+    mem_limit: 128m
+
+  # =========================================================================
+  # 3. ANALYTICS / BI LAYER (Grafana)
+  # =========================================================================
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-codefact_grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_INSTALL_PLUGINS: "grafana-clickhouse-datasource"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/provisioning/dashboards/01_overview_pipeline.json"
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-codefact}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codefact_ch_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-codefact}
+      POSTGRES_USER: ${POSTGRES_USER:-codefact}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-codefact_pg_pass}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - app_net
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_started
+    mem_limit: 220m
+
+  # =========================================================================
+  # 4. ISOLATED CODE-EXECUTION SANDBOX (NO INTERNET ACCESS!)
+  # =========================================================================
+  code-sandbox:
+    build:
+      context: ./services/code-sandbox
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks:
+      - sandbox_net
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 192m
+    cpus: 0.50
+
+  # =========================================================================
+  # 5. APPLICATION LAYER (Backend API + React SPA, Worker/Agents, Data Generator)
+  # =========================================================================
+  backend:
+    build:
+      context: .
+      dockerfile: services/backend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8088}:8000"
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      CLICKHOUSE_HOST: clickhouse
+      VECTOR_URL: http://vector:8686
+      SANDBOX_URL: http://code-sandbox:8090
+      GRAFANA_PUBLIC_PORT: ${GRAFANA_PORT:-3001}
+    networks:
+      - app_net
+      - sandbox_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      code-sandbox:
+        condition: service_started
+    mem_limit: 192m
+
+  worker:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      CLICKHOUSE_HOST: clickhouse
+      VECTOR_URL: http://vector:8686
+      SANDBOX_URL: http://code-sandbox:8090
+    networks:
+      - app_net
+      - sandbox_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      vector:
+        condition: service_started
+      code-sandbox:
+        condition: service_started
+    mem_limit: 224m
+
+  data-generator:
+    build:
+      context: .
+      dockerfile: services/data-generator/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      VECTOR_URL: http://vector:8686
+    networks:
+      - app_net
+    depends_on:
+      redis:
+        condition: service_healthy
+      vector:
+        condition: service_started
+    mem_limit: 128m
+
+networks:
+  app_net:
+    driver: bridge
+  sandbox_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  pg_data:
+  ch_data:
+  redis_data:
+  vm_data:
+  grafana_data:
